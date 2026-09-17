@@ -8,13 +8,14 @@ import {
   createEmptyIngredient,
   createEmptyNutrients,
   defaultIngredients,
+  defaultSpeciesClassifiers,
   nutrientKeys,
   nutrientLabels,
   speciesKeys,
-  speciesLabels,
   type Ingredient,
   type IngredientLimit,
   type NutrientKey,
+  type SpeciesClassifier,
   type SpeciesKey
 } from "@/lib/ingredients";
 
@@ -82,6 +83,7 @@ const REQUIREMENTS_STORAGE_KEY = "feedgenio_requirements_v2";
 const ACTIVE_REQUIREMENT_INDEX_KEY = "feedgenio_active_requirement_index_v2";
 const SAVED_FORMULAS_STORAGE_KEY = "feedgenio_saved_formulas_v1";
 const REQUIREMENTS_BACKUP_STORAGE_KEY = "feedgenio_requirements_backup_v2";
+const CLASSIFIERS_STORAGE_KEY = "feedgenio_classifiers_v1";
 
 function numberOrDefault(value: unknown, fallback: number) {
   const numberValue = Number(value);
@@ -100,11 +102,57 @@ function createEmptyRequirement(name: string): Requirement {
   return requirement;
 }
 
-function getInitialIngredients(): EditableIngredient[] {
+function getInitialClassifiers(): SpeciesClassifier[] {
+  return defaultSpeciesClassifiers.map((classifier) => ({ ...classifier }));
+}
+
+function getClassifierKeys(classifiers: SpeciesClassifier[]): SpeciesKey[] {
+  return classifiers.map((classifier) => classifier.id);
+}
+
+function getClassifierLabels(
+  classifiers: SpeciesClassifier[]
+): Record<SpeciesKey, string> {
+  return classifiers.reduce((labels, classifier) => {
+    labels[classifier.id] = classifier.label;
+    return labels;
+  }, {} as Record<SpeciesKey, string>);
+}
+
+function normalizeClassifiers(value: unknown): SpeciesClassifier[] {
+  if (!Array.isArray(value)) return getInitialClassifiers();
+
+  const used = new Set<string>();
+  const normalized: SpeciesClassifier[] = [];
+
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+
+    const candidate = item as Partial<SpeciesClassifier>;
+    const id = String(candidate.id || "").trim();
+    const label = String(candidate.label || "").trim();
+
+    if (!id || !label || used.has(id)) continue;
+
+    used.add(id);
+    normalized.push({ id, label });
+  }
+
+  return normalized.length > 0 ? normalized : getInitialClassifiers();
+}
+
+function getInitialIngredients(
+  classifierKeys: SpeciesKey[] = speciesKeys
+): EditableIngredient[] {
   return defaultIngredients.map((ingredient) => ({
     ...ingredient,
-    species: ingredient.species || createAllSpecies(true),
-    limits: ingredient.limits || createAllLimits(ingredient.min, ingredient.max),
+    species: normalizeSpecies(ingredient.species, classifierKeys),
+    limits: normalizeLimits(
+      ingredient.limits,
+      ingredient.min,
+      ingredient.max,
+      classifierKeys
+    ),
     active: true
   }));
 }
@@ -122,11 +170,12 @@ function normalizeNutrients(
 }
 
 function normalizeSpecies(
-  species: Partial<Record<SpeciesKey, boolean>> | undefined
+  species: Partial<Record<SpeciesKey, boolean>> | undefined,
+  classifierKeys: SpeciesKey[] = speciesKeys
 ): Record<SpeciesKey, boolean> {
-  const normalized = createAllSpecies(true);
+  const normalized = createAllSpecies(true, classifierKeys);
 
-  for (const key of speciesKeys) {
+  for (const key of classifierKeys) {
     normalized[key] =
       typeof species?.[key] === "boolean" ? Boolean(species[key]) : true;
   }
@@ -137,30 +186,24 @@ function normalizeSpecies(
 function normalizeLimits(
   limits: Partial<Record<SpeciesKey, Partial<IngredientLimit>>> | undefined,
   fallbackMin: number,
-  fallbackMax: number
+  fallbackMax: number,
+  classifierKeys: SpeciesKey[] = speciesKeys
 ): Record<SpeciesKey, IngredientLimit> {
-  return {
-    layer: {
-      min: numberOrDefault(limits?.layer?.min, fallbackMin),
-      max: numberOrDefault(limits?.layer?.max, fallbackMax)
-    },
-    broiler: {
-      min: numberOrDefault(limits?.broiler?.min, fallbackMin),
-      max: numberOrDefault(limits?.broiler?.max, fallbackMax)
-    },
-    pig: {
-      min: numberOrDefault(limits?.pig?.min, fallbackMin),
-      max: numberOrDefault(limits?.pig?.max, fallbackMax)
-    },
-    guineaPig: {
-      min: numberOrDefault(limits?.guineaPig?.min, fallbackMin),
-      max: numberOrDefault(limits?.guineaPig?.max, fallbackMax)
-    }
-  };
+  const normalized = createAllLimits(fallbackMin, fallbackMax, classifierKeys);
+
+  for (const key of classifierKeys) {
+    normalized[key] = {
+      min: numberOrDefault(limits?.[key]?.min, fallbackMin),
+      max: numberOrDefault(limits?.[key]?.max, fallbackMax)
+    };
+  }
+
+  return normalized;
 }
 
 function normalizeSavedIngredients(
-  items: Array<Partial<EditableIngredient>>
+  items: Array<Partial<EditableIngredient>>,
+  classifierKeys: SpeciesKey[] = speciesKeys
 ): EditableIngredient[] {
   return items.map((item) => {
     const min = numberOrDefault(item.min, 0);
@@ -173,8 +216,8 @@ function normalizeSavedIngredients(
       min,
       max,
       active: typeof item.active === "boolean" ? item.active : true,
-      species: normalizeSpecies(item.species),
-      limits: normalizeLimits(item.limits, min, max),
+      species: normalizeSpecies(item.species, classifierKeys),
+      limits: normalizeLimits(item.limits, min, max, classifierKeys),
       nutrients: normalizeNutrients(item.nutrients)
     };
   });
@@ -338,44 +381,15 @@ function calculateSavedProductiveCosting(formula: SavedFormula) {
   };
 }
 
-function getSpeciesFromRequirement(requirementName: string): SpeciesKey | null {
-  const name = requirementName.toLowerCase();
-
-  if (
-    name.includes("ponedora") ||
-    name.includes("postura") ||
-    name.includes("gallina") ||
-    name.includes("hyline") ||
-    name.includes("hy-line") ||
-    name.includes("dekalb")
-  ) {
-    return "layer";
-  }
-
-  if (
-    name.includes("cobb") ||
-    name.includes("pollo") ||
-    name.includes("broiler")
-  ) {
-    return "broiler";
-  }
-
-  if (name.includes("cerdo") || name.includes("porcino")) {
-    return "pig";
-  }
-
-  if (name.includes("cuy")) {
-    return "guineaPig";
-  }
-
-  return null;
+function getSpeciesFromRequirement(requirement: Requirement): SpeciesKey | null {
+  return requirement.species || null;
 }
 
 function prepareIngredientsForRequirement(
   items: EditableIngredient[],
-  requirementName: string
+  requirement: Requirement
 ): EditableIngredient[] {
-  const species = getSpeciesFromRequirement(requirementName);
+  const species = getSpeciesFromRequirement(requirement);
 
   if (!species) return items;
 
@@ -448,6 +462,14 @@ function groupSavedFormulas(formulas: SavedFormula[]): SavedFormulaGroup[] {
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabType>("formular");
+  const [classifiers, setClassifiers] = useState<SpeciesClassifier[]>(
+    getInitialClassifiers
+  );
+  const classifierKeys = useMemo(() => getClassifierKeys(classifiers), [classifiers]);
+  const classifierLabels = useMemo(
+    () => getClassifierLabels(classifiers),
+    [classifiers]
+  );
   const [ingredients, setIngredients] =
     useState<EditableIngredient[]>(getInitialIngredients());
   const [requirementProfiles, setRequirementProfiles] = useState<Requirement[]>(
@@ -472,8 +494,8 @@ export default function HomePage() {
     requirementProfiles[activeRequirementIndex] || defaultRequirement;
 
   const visibleIngredients = useMemo(() => {
-    return prepareIngredientsForRequirement(ingredients, requirement.name);
-  }, [ingredients, requirement.name]);
+    return prepareIngredientsForRequirement(ingredients, requirement);
+  }, [ingredients, requirement]);
 
   const hiddenIngredientCount = ingredients.length - visibleIngredients.length;
 
@@ -538,10 +560,12 @@ export default function HomePage() {
   }
 
   useEffect(() => {
+    let currentClassifiers = getInitialClassifiers();
     let currentIngredients = getInitialIngredients();
     let currentRequirements = createInitialRequirementProfiles();
     let currentIndex = 0;
 
+    const savedClassifiers = window.localStorage.getItem(CLASSIFIERS_STORAGE_KEY);
     const savedIngredients = window.localStorage.getItem(INGREDIENTS_STORAGE_KEY);
     const savedRequirements = window.localStorage.getItem(REQUIREMENTS_STORAGE_KEY);
     const savedIndex = window.localStorage.getItem(ACTIVE_REQUIREMENT_INDEX_KEY);
@@ -549,10 +573,19 @@ export default function HomePage() {
       SAVED_FORMULAS_STORAGE_KEY
     );
 
+    if (savedClassifiers) {
+      try {
+        currentClassifiers = normalizeClassifiers(JSON.parse(savedClassifiers));
+      } catch {}
+    }
+
+    const currentClassifierKeys = getClassifierKeys(currentClassifiers);
+    currentIngredients = getInitialIngredients(currentClassifierKeys);
+
     if (savedIngredients) {
       try {
         const parsed = JSON.parse(savedIngredients) as EditableIngredient[];
-        currentIngredients = normalizeSavedIngredients(parsed);
+        currentIngredients = normalizeSavedIngredients(parsed, currentClassifierKeys);
       } catch {}
     }
 
@@ -586,9 +619,10 @@ export default function HomePage() {
     const currentRequirement = currentRequirements[currentIndex];
     const visible = prepareIngredientsForRequirement(
       currentIngredients,
-      currentRequirement.name
+      currentRequirement
     );
 
+    setClassifiers(currentClassifiers);
     setIngredients(currentIngredients);
     requirementProfilesRef.current = currentRequirements;
     setRequirementProfiles(currentRequirements);
@@ -634,7 +668,7 @@ export default function HomePage() {
 
     const visible = prepareIngredientsForRequirement(
       updatedIngredients,
-      nextRequirement.name
+      nextRequirement
     );
 
     calculateFormula(visible, nextRequirement);
@@ -671,7 +705,7 @@ export default function HomePage() {
     field: "price" | "min" | "max",
     value: number
   ) {
-    const activeSpecies = getSpeciesFromRequirement(requirement.name);
+    const activeSpecies = getSpeciesFromRequirement(requirement);
 
     const updatedIngredients = ingredients.map((ingredient) => {
       if (ingredient.id !== id) return ingredient;
@@ -680,7 +714,8 @@ export default function HomePage() {
         const normalizedLimits = normalizeLimits(
           ingredient.limits,
           ingredient.min,
-          ingredient.max
+          ingredient.max,
+          classifierKeys
         );
 
         return {
@@ -716,7 +751,8 @@ export default function HomePage() {
       const normalizedLimits = normalizeLimits(
         ingredient.limits,
         ingredient.min,
-        ingredient.max
+        ingredient.max,
+        classifierKeys
       );
 
       return {
@@ -752,7 +788,7 @@ export default function HomePage() {
         ? {
             ...ingredient,
             species: {
-              ...normalizeSpecies(ingredient.species),
+              ...normalizeSpecies(ingredient.species, classifierKeys),
               [species]: value
             }
           }
@@ -910,27 +946,126 @@ export default function HomePage() {
     saveAll(updatedIngredients, requirementProfiles, activeRequirementIndex);
   }
 
-  function addClassifier() {
-    window.alert(
-      "Los clasificadores disponibles están definidos en lib/ingredients.ts. Para agregar uno nuevo de forma permanente, primero debe añadirse allí."
+  function saveClassifiers(
+    updatedClassifiers: SpeciesClassifier[],
+    updatedIngredients: EditableIngredient[] = ingredients
+  ) {
+    setClassifiers(updatedClassifiers);
+    window.localStorage.setItem(
+      CLASSIFIERS_STORAGE_KEY,
+      JSON.stringify(updatedClassifiers)
     );
+    saveAll(updatedIngredients, requirementProfiles, activeRequirementIndex);
+  }
+
+  function createClassifierId(label: string) {
+    const base = label
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "clasificador";
+
+    let id = base;
+    let suffix = 2;
+    const used = new Set(classifierKeys);
+
+    while (used.has(id)) {
+      id = `${base}_${suffix}`;
+      suffix += 1;
+    }
+
+    return id;
+  }
+
+  function addClassifier() {
+    const label = window.prompt("Nombre del nuevo clasificador:", "");
+    const cleanLabel = label?.trim();
+    if (!cleanLabel) return;
+
+    const id = createClassifierId(cleanLabel);
+    const updatedClassifiers = [...classifiers, { id, label: cleanLabel }];
+    const updatedIngredients = ingredients.map((ingredient) => ({
+      ...ingredient,
+      species: {
+        ...ingredient.species,
+        [id]: true
+      },
+      limits: {
+        ...ingredient.limits,
+        [id]: {
+          min: ingredient.min,
+          max: ingredient.max
+        }
+      }
+    }));
+
+    saveClassifiers(updatedClassifiers, updatedIngredients);
   }
 
   function renameClassifier(species: SpeciesKey) {
-    window.alert(
-      `El clasificador ${speciesLabels[species] || species} se renombra desde lib/ingredients.ts para mantener consistencia en toda la aplicación.`
+    const currentLabel = classifierLabels[species] || species;
+    const label = window.prompt("Nuevo nombre del clasificador:", currentLabel);
+    const cleanLabel = label?.trim();
+    if (!cleanLabel || cleanLabel === currentLabel) return;
+
+    const updatedClassifiers = classifiers.map((classifier) =>
+      classifier.id === species
+        ? { ...classifier, label: cleanLabel }
+        : classifier
     );
+
+    saveClassifiers(updatedClassifiers);
   }
 
   function deleteClassifier(species: SpeciesKey) {
-    window.alert(
-      `El clasificador ${speciesLabels[species] || species} no puede borrarse solo desde esta pantalla porque forma parte del tipo SpeciesKey.`
+    if (classifiers.length <= 1) {
+      window.alert("Debe quedar al menos un clasificador.");
+      return;
+    }
+
+    const label = classifierLabels[species] || species;
+    const usedByRequirements = requirementProfiles.filter(
+      (profile) => profile.species === species
     );
+
+    if (usedByRequirements.length > 0) {
+      window.alert(
+        `No se puede borrar “${label}” porque está usado por ${usedByRequirements.length} perfil(es) de requerimientos. Cambia primero esos perfiles a otro clasificador.`
+      );
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `¿Eliminar el clasificador “${label}”? También se borrarán sus límites y selección de todos los ingredientes.`
+    );
+    if (!confirmed) return;
+
+    const updatedClassifiers = classifiers.filter(
+      (classifier) => classifier.id !== species
+    );
+    const updatedIngredients = ingredients.map((ingredient) => {
+      const nextSpecies = { ...ingredient.species };
+      const nextLimits = { ...ingredient.limits };
+      delete nextSpecies[species];
+      delete nextLimits[species];
+
+      return {
+        ...ingredient,
+        species: nextSpecies,
+        limits: nextLimits
+      };
+    });
+
+    saveClassifiers(updatedClassifiers, updatedIngredients);
   }
 
   function addIngredient() {
+    const emptyIngredient = createEmptyIngredient();
     const newIngredient: EditableIngredient = {
-      ...createEmptyIngredient(),
+      ...emptyIngredient,
+      species: createAllSpecies(true, classifierKeys),
+      limits: createAllLimits(emptyIngredient.min, emptyIngredient.max, classifierKeys),
       active: true
     };
 
@@ -958,7 +1093,7 @@ export default function HomePage() {
 
     if (!confirmReset) return;
 
-    const freshIngredients = getInitialIngredients();
+    const freshIngredients = getInitialIngredients(classifierKeys);
     saveAll(freshIngredients, requirementProfiles, activeRequirementIndex);
   }
 
@@ -1262,7 +1397,7 @@ export default function HomePage() {
             loading={loading}
             requirementProfiles={requirementProfiles}
             activeRequirementIndex={activeRequirementIndex}
-            activeSpecies={getSpeciesFromRequirement(requirement.name)}
+            activeSpecies={getSpeciesFromRequirement(requirement)}
             onSelectRequirement={selectRequirement}
             onToggle={toggleIngredient}
             onUpdate={updateIngredient}
@@ -1277,8 +1412,8 @@ export default function HomePage() {
           <MatrixTab
             ingredients={ingredients}
             nutrientKeys={nutrientKeys}
-            classifierKeys={speciesKeys}
-            classifierLabels={speciesLabels}
+            classifierKeys={classifierKeys}
+            classifierLabels={classifierLabels}
             onAddIngredient={addIngredient}
             onDeleteIngredient={deleteIngredient}
             onMoveIngredient={moveIngredient}
@@ -1297,8 +1432,8 @@ export default function HomePage() {
             requirement={requirement}
             requirementProfiles={requirementProfiles}
             activeRequirementIndex={activeRequirementIndex}
-            classifierKeys={speciesKeys}
-            classifierLabels={speciesLabels}
+            classifierKeys={classifierKeys}
+            classifierLabels={classifierLabels}
             onSelectRequirement={selectRequirement}
             onUpdateRequirement={updateRequirement}
             onUpdateNutrient={updateActiveRequirementNutrient}
