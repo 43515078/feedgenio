@@ -29,7 +29,7 @@ import {
   type Requirement
 } from "@/lib/requirements";
 
-import type { FormulaResult } from "@/lib/solver";
+import { solveFormula, type FormulaResult } from "@/lib/solver";
 
 import FormulaTab from "@/components/FormulaTab";
 import MatrixTab from "@/components/MatrixTab";
@@ -530,18 +530,10 @@ export default function HomePage() {
     );
 
     try {
-      const response = await fetch("/api/solve", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          ingredients: activeIngredients,
-          requirement: currentRequirement
-        })
-      });
-
-      const data = (await response.json()) as FormulaResult;
+      // Give React a chance to display the loading state before local computation.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (requestId !== calculationRequestIdRef.current) return;
+      const data = solveFormula(activeIngredients, currentRequirement);
 
       if (requestId === calculationRequestIdRef.current) {
         setResult(data);
@@ -549,7 +541,7 @@ export default function HomePage() {
     } catch {
       if (requestId === calculationRequestIdRef.current) {
         setResult(
-          createEmptyFormulaResult("No se pudo conectar con el calculador.")
+          createEmptyFormulaResult("No se pudo ejecutar el calculador local.")
         );
       }
     } finally {

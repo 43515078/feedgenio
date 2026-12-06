@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import OfflineSetup from "@/components/OfflineSetup";
 
 export const metadata: Metadata = {
   title: "FeedGenio",
-  description: "Creador de raciones para animales"
+  description: "Creador de raciones para animales",
+  manifest: "/manifest.webmanifest"
 };
 
 export default function RootLayout({
@@ -13,7 +15,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="es">
-      <body>{children}</body>
+      <body>{children}<OfflineSetup /></body>
     </html>
   );
 }
