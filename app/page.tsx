@@ -76,7 +76,7 @@ type SavedFormulaGroup = {
   formulas: SavedFormula[];
 };
 
-type TabType = "formular" | "matrix" | "requirements" | "results" | "saved";
+type TabType = "formular" | "matrix" | "requirements" | "results" | "saved" | "backup";
 
 const INGREDIENTS_STORAGE_KEY = "feedgenio_ingredients_v1";
 const REQUIREMENTS_STORAGE_KEY = "feedgenio_requirements_v2";
@@ -489,6 +489,76 @@ export default function HomePage() {
   const [result, setResult] = useState<FormulaResult | null>(null);
   const [loading, setLoading] = useState(false);
   const calculationRequestIdRef = useRef(0);
+
+  const [backupReady, setBackupReady] = useState(false);
+  const [lastBackup, setLastBackup] = useState("");
+  useEffect(() => {
+    setLastBackup(localStorage.getItem("feedgenio_last_backup") || "");
+    setBackupReady(true);
+  }, []);
+
+  function makeBackup() {
+    return {
+      format: "FeedGenio", version: 1, createdAt: new Date().toISOString(),
+      data: {
+        [INGREDIENTS_STORAGE_KEY]: ingredients,
+        [REQUIREMENTS_STORAGE_KEY]: requirementProfilesRef.current,
+        [ACTIVE_REQUIREMENT_INDEX_KEY]: activeRequirementIndex,
+        [SAVED_FORMULAS_STORAGE_KEY]: savedFormulas,
+        [CLASSIFIERS_STORAGE_KEY]: classifiers,
+        [REQUIREMENTS_BACKUP_STORAGE_KEY]: JSON.parse(localStorage.getItem(REQUIREMENTS_BACKUP_STORAGE_KEY) || "null")
+      }
+    };
+  }
+
+  function downloadBackup() {
+    try {
+      const backup = makeBackup();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "FeedGenio_Backup_" + backup.createdAt.replace(/[:.]/g, "-") + ".json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setLastBackup(backup.createdAt);
+      try { localStorage.setItem("feedgenio_last_backup", backup.createdAt); } catch {}
+    } catch { alert("No se pudo generar el respaldo."); }
+  }
+
+  function restoreBackup(raw: string) {
+    try {
+      const backup = JSON.parse(raw);
+      if (backup?.format !== "FeedGenio" || backup.version !== 1 || !backup.data) throw Error("Formato");
+      const d = backup.data;
+      const ing = d[INGREDIENTS_STORAGE_KEY], req = d[REQUIREMENTS_STORAGE_KEY];
+      const cls = d[CLASSIFIERS_STORAGE_KEY], saved = d[SAVED_FORMULAS_STORAGE_KEY];
+      const idx = d[ACTIVE_REQUIREMENT_INDEX_KEY], old = d[REQUIREMENTS_BACKUP_STORAGE_KEY];
+      const record = (x: any) => x !== null && typeof x === "object" && !Array.isArray(x);
+      const named = (x: any) => record(x) && typeof x.name === "string" && x.name.trim().length > 0;
+      if (!Array.isArray(ing) || !ing.every(x => named(x) && typeof x.id === "string" && Number.isFinite(x.price) && record(x.nutrients)) ||
+          !Array.isArray(req) || !req.length || !req.every(x => named(x) && record(x.nutrients)) ||
+          !Array.isArray(cls) || !cls.length || !cls.every(x => record(x) && typeof x.id === "string" && typeof x.label === "string") ||
+          !Array.isArray(saved) || !saved.every(x => named(x) && typeof x.id === "string" && typeof x.requirementName === "string" && Number.isFinite(x.multiplier) && record(x.result) && Array.isArray(x.result.ingredients)) ||
+          !Number.isInteger(idx) || idx < 0 || idx >= req.length ||
+          !(old === null || (Array.isArray(old) && old.every(named)))) throw Error("Datos inválidos");
+      if (!confirm("Restaurar " + ing.length + " ingredientes, " + req.length + " requerimientos, " + cls.length + " clasificadores y " + saved.length + " fórmulas guardadas? Se reemplazarán los datos actuales.")) return;
+      const keys = [INGREDIENTS_STORAGE_KEY, REQUIREMENTS_STORAGE_KEY, ACTIVE_REQUIREMENT_INDEX_KEY, SAVED_FORMULAS_STORAGE_KEY, CLASSIFIERS_STORAGE_KEY, REQUIREMENTS_BACKUP_STORAGE_KEY];
+      const previous = keys.map(key => localStorage.getItem(key));
+      localStorage.setItem("feedgenio_before_restore", JSON.stringify(makeBackup()));
+      try {
+        for (const key of keys) {
+          if (d[key] === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, JSON.stringify(d[key]));
+        }
+      } catch (error) {
+        keys.forEach((key, i) => { const value = previous[i]; if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); });
+        throw error;
+      }
+      window.location.reload();
+    } catch { alert("No se pudo restaurar. Comprueba que el archivo sea un respaldo completo de FeedGenio y que haya espacio disponible."); }
+  }
 
   const requirement =
     requirementProfiles[activeRequirementIndex] || defaultRequirement;
@@ -1380,7 +1450,29 @@ export default function HomePage() {
           >
             💾 Guardadas
           </button>
+          <button className={`tab-button ${activeTab === "backup" ? "active" : ""}`} onClick={() => setActiveTab("backup")}>🔐 Respaldo</button>
         </section>
+
+        {activeTab === "backup" && (
+          <section style={{ padding: 16, display: "grid", gap: 12 }}>
+            <h2>Respaldo integral</h2>
+            <p>Ingredientes, precios, límites, clasificadores, requerimientos y fórmulas guardadas.</p>
+            <p>{lastBackup ? "Última descarga solicitada: " + new Date(lastBackup).toLocaleString() : "Aún no se ha registrado una descarga."}</p>
+            <button className="tab-button" disabled={!backupReady} onClick={downloadBackup}>Descargar respaldo completo</button>
+            <label>Restaurar desde archivo JSON
+              <input type="file" accept=".json,application/json" disabled={!backupReady} onChange={async e => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (file) { try { restoreBackup(await file.text()); } catch { alert("No se pudo leer el archivo."); } }
+              }} />
+            </label>
+            <button className="tab-button" disabled={!backupReady} onClick={() => {
+              const raw = localStorage.getItem("feedgenio_before_restore");
+              if (raw) restoreBackup(raw); else alert("No existe un respaldo previo a una restauración.");
+            }}>Recuperar datos anteriores a la restauración</button>
+            <p>Guarda el archivo fuera de FeedGenio. Recomendamos descargar una copia cada semana y después de cambios importantes.</p>
+          </section>
+        )}
 
         {activeTab === "formular" && (
           <FormulaTab
