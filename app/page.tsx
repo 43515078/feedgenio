@@ -1454,23 +1454,23 @@ export default function HomePage() {
         </section>
 
         {activeTab === "backup" && (
-          <section style={{ padding: 16, display: "grid", gap: 12 }}>
-            <h2>Respaldo integral</h2>
-            <p>Ingredientes, precios, límites, clasificadores, requerimientos y fórmulas guardadas.</p>
-            <p>{lastBackup ? "Última descarga solicitada: " + new Date(lastBackup).toLocaleString() : "Aún no se ha registrado una descarga."}</p>
-            <button className="tab-button" disabled={!backupReady} onClick={downloadBackup}>Descargar respaldo completo</button>
-            <label>Restaurar desde archivo JSON
-              <input type="file" accept=".json,application/json" disabled={!backupReady} onChange={async e => {
+          <section className="card" style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0, maxWidth: "100%" }}>
+            <h2 style={{ margin: 0 }}>Respaldo integral</h2>
+            <p style={{ margin: 0, overflowWrap: "anywhere" }}>Ingredientes, precios, límites, clasificadores, requerimientos y fórmulas guardadas.</p>
+            <p style={{ margin: 0, overflowWrap: "anywhere" }}>{lastBackup ? "Última descarga solicitada: " + new Date(lastBackup).toLocaleString() : "Aún no se ha registrado una descarga."}</p>
+            <button className="action" style={{ margin: 0, whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={!backupReady} onClick={downloadBackup}>Descargar respaldo completo</button>
+            <label style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>Restaurar desde archivo JSON
+              <input style={{ display: "block", width: "100%", maxWidth: "100%", minWidth: 0 }} type="file" accept=".json,application/json" disabled={!backupReady} onChange={async e => {
                 const file = e.currentTarget.files?.[0];
                 e.currentTarget.value = "";
                 if (file) { try { restoreBackup(await file.text()); } catch { alert("No se pudo leer el archivo."); } }
               }} />
             </label>
-            <button className="tab-button" disabled={!backupReady} onClick={() => {
+            <button className="action secondary" style={{ margin: 0, whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={!backupReady} onClick={() => {
               const raw = localStorage.getItem("feedgenio_before_restore");
               if (raw) restoreBackup(raw); else alert("No existe un respaldo previo a una restauración.");
             }}>Recuperar datos anteriores a la restauración</button>
-            <p>Guarda el archivo fuera de FeedGenio. Recomendamos descargar una copia cada semana y después de cambios importantes.</p>
+            <p style={{ margin: 0, overflowWrap: "anywhere" }}>Guarda el archivo fuera de FeedGenio. Recomendamos descargar una copia cada semana y después de cambios importantes.</p>
           </section>
         )}
 
