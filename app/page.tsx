@@ -782,7 +782,7 @@ export default function HomePage() {
           added++;
         }
       }
-      if (!window.confirm("Agregar " + added + " ingredientes y actualizar " + updated + " matrices existentes? Los nuevos quedarán inactivos. Se conservarán precios y límites de los existentes." + (matches.length ? "\\nCoincidencias: " + matches.join(", ") : ""))) return;
+      if (!window.confirm("Agregar " + added + " ingredientes y actualizar " + updated + " matrices existentes? Los nuevos quedarán inactivos. Se conservarán precios y límites de los existentes." + (matches.length ? "\nCoincidencias: " + matches.join(", ") : ""))) return;
       window.localStorage.setItem("feedgenio_before_matrix_import", JSON.stringify(ingredients));
       window.localStorage.setItem(INGREDIENTS_STORAGE_KEY, JSON.stringify(next));
       setIngredients(next);
@@ -1289,18 +1289,41 @@ export default function HomePage() {
 
   async function importProfiles(file: File) {
     try {
-      const content = await file.text();
-      const parsed = JSON.parse(content) as Partial<Requirement>[];
-
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        throw new Error("Archivo sin perfiles");
+      const parsed = JSON.parse(await file.text());
+      if (!Array.isArray(parsed) || !parsed.length) throw Error("Archivo sin perfiles.");
+      const keyOf = (p: {name: string; species: string}) => JSON.stringify([p.species, p.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase()]);
+      const next = [...requirementProfilesRef.current];
+      const seen = new Set<string>();
+      const matches: string[] = [];
+      let added = 0;
+      for (const p of parsed) {
+        if (!p || typeof p.name !== "string" || !p.name.trim() || typeof p.species !== "string" || !classifierKeys.includes(p.species)) throw Error("Nombre o clasificador inválido: " + (p?.name || ""));
+        if (!p.nutrients || typeof p.nutrients !== "object") throw Error("Faltan nutrientes: " + p.name);
+        for (const k of nutrientKeys) {
+          const n = p.nutrients[k];
+          if (!n || typeof n.enabled !== "boolean" || typeof n.min !== "number" || !Number.isFinite(n.min) || n.min < 0 || (n.max != null && (typeof n.max !== "number" || !Number.isFinite(n.max) || n.max < n.min))) throw Error("Rango inválido: " + p.name + " / " + k);
+        }
+        const be = p.derivedRequirements?.electrolyteBalance;
+        if (be && (typeof be.enabled !== "boolean" || [be.min, be.max].some(v => v != null && (typeof v !== "number" || !Number.isFinite(v))) || (be.min != null && be.max != null && be.min > be.max))) throw Error("Balance electrolítico inválido: " + p.name);
+        const key = keyOf(p);
+        if (seen.has(key)) throw Error("Perfil repetido en el archivo: " + p.name);
+        seen.add(key);
+        const profile = normalizeRequirementData({name: p.name.trim(), species: p.species, nutrients: p.nutrients, derivedRequirements: p.derivedRequirements});
+        const found = next.map((x, i) => keyOf(x) === key ? i : -1).filter(i => i >= 0);
+        if (found.length > 1) throw Error("Hay varios perfiles existentes con ese nombre: " + p.name);
+        if (found.length) {
+          next[found[0]] = profile;
+          matches.push(profile.name);
+        } else {
+          next.push(profile);
+          added++;
+        }
       }
-
-      const importedProfiles = parsed.map((profile) => normalizeStoredRequirement(profile));
-      saveAll(ingredients, importedProfiles, 0);
-      window.alert(`Se importaron ${importedProfiles.length} perfil(es).`);
-    } catch {
-      window.alert("El archivo no contiene perfiles válidos de FeedGenio.");
+      if (!window.confirm("Agregar " + added + " perfiles y actualizar " + matches.length + " existentes? Los demás se conservarán." + (matches.length ? "\nCoincidencias: " + matches.join(", ") : ""))) return;
+      saveAll(ingredients, next, activeRequirementIndex);
+      window.alert("Perfiles importados: " + added + " nuevos, " + matches.length + " actualizados.");
+    } catch (error) {
+      window.alert("No se pudo importar: " + (error instanceof Error ? error.message : "archivo inválido"));
     }
   }
 
