@@ -736,6 +736,63 @@ export default function HomePage() {
     calculateFormula(visible, nextRequirement);
   }
 
+  function exportMatrices() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(ingredients, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "feedgenio-matrices.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function importMatrices(file: File) {
+    try {
+      const raw = JSON.parse(await file.text());
+      if (!Array.isArray(raw) || !raw.length) throw Error("Se requiere una lista de ingredientes.");
+      const keyOf = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+      const seen = new Set<string>();
+      const next = [...ingredients];
+      let added = 0, updated = 0;
+      const matches: string[] = [];
+      for (const item of raw) {
+        if (!item || typeof item.name !== "string" || !item.name.trim() || !item.nutrients || typeof item.nutrients !== "object") throw Error("Ingrediente inválido.");
+        const key = keyOf(item.name);
+        if (seen.has(key)) throw Error("Nombre repetido en archivo: " + item.name);
+        seen.add(key);
+        for (const n of nutrientKeys) {
+          if (typeof item.nutrients[n] !== "number" || !Number.isFinite(item.nutrients[n])) throw Error("Nutriente inválido o faltante: " + item.name + " / " + n);
+        }
+        if (typeof item.price !== "number" || !Number.isFinite(item.price) || item.price < 0) throw Error("Precio inválido: " + item.name);
+        const found = next.map((x, i) => keyOf(x.name) === key ? i : -1).filter(i => i >= 0);
+        if (found.length > 1) throw Error("Hay varios ingredientes existentes con el nombre: " + item.name);
+        if (found.length) {
+          const i = found[0];
+          next[i] = { ...next[i], nutrients: normalizeNutrients(item.nutrients) };
+          matches.push(next[i].name);
+          updated++;
+        } else {
+          const min = item.min ?? 0, max = item.max ?? 100;
+          if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max > 100 || min > max) throw Error("Límites inválidos: " + item.name);
+          for (const k of classifierKeys) {
+            const l = item.limits?.[k];
+            if (l && (!Number.isFinite(l.min) || !Number.isFinite(l.max) || l.min < 0 || l.max > 100 || l.min > l.max)) throw Error("Límites por especie inválidos: " + item.name);
+          }
+          const species = Object.fromEntries(classifierKeys.map(k => [k, item.species?.[k] === true]));
+          next.push(...normalizeSavedIngredients([{ ...item, id: "import-" + crypto.randomUUID(), name: item.name.trim(), min, max, active: false, species }], classifierKeys));
+          added++;
+        }
+      }
+      if (!window.confirm("Agregar " + added + " ingredientes y actualizar " + updated + " matrices existentes? Los nuevos quedarán inactivos. Se conservarán precios y límites de los existentes." + (matches.length ? "\\nCoincidencias: " + matches.join(", ") : ""))) return;
+      window.localStorage.setItem("feedgenio_before_matrix_import", JSON.stringify(ingredients));
+      window.localStorage.setItem(INGREDIENTS_STORAGE_KEY, JSON.stringify(next));
+      setIngredients(next);
+      calculateFormula(prepareIngredientsForRequirement(next, requirement), requirement);
+      window.alert("Matrices importadas: " + added + " nuevas, " + updated + " actualizadas.");
+    } catch (error) {
+      window.alert("No se pudo importar: " + (error instanceof Error ? error.message : "archivo inválido"));
+    }
+  }
+
   function saveSavedFormulas(updated: SavedFormula[]) {
     setSavedFormulas(updated);
     window.localStorage.setItem(
@@ -1493,6 +1550,18 @@ export default function HomePage() {
         )}
 
         {activeTab === "matrix" && (
+          <>
+          <section className="card" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", minWidth: 0 }}>
+            <button className="action secondary" type="button" onClick={exportMatrices}>Exportar matrices (JSON)</button>
+            <label className="action" style={{ cursor: "pointer" }}>
+              Importar matrices (JSON)
+              <input type="file" accept=".json,application/json" style={{ display: "block", maxWidth: "100%" }} onChange={async e => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (file) await importMatrices(file);
+              }} />
+            </label>
+          </section>
           <MatrixTab
             ingredients={ingredients}
             nutrientKeys={nutrientKeys}
@@ -1509,6 +1578,7 @@ export default function HomePage() {
             onRenameClassifier={renameClassifier}
             onDeleteClassifier={deleteClassifier}
           />
+          </>
         )}
 
         {activeTab === "requirements" && (
