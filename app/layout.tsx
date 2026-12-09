@@ -5,7 +5,8 @@ import OfflineSetup from "@/components/OfflineSetup";
 export const metadata: Metadata = {
   title: "FeedGenio",
   description: "Creador de raciones para animales",
-  manifest: "/manifest.webmanifest"
+  manifest: "/manifest.webmanifest",
+  icons: { icon: { url: "/icon.svg", type: "image/svg+xml" } }
 };
 
 export default function RootLayout({
