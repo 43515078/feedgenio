@@ -19,6 +19,7 @@ type Props = {
   classifierLabels: Record<SpeciesKey, string>;
   onAddIngredient: () => void;
   onDeleteIngredient: (id: string) => void;
+  onDuplicateIngredient: (id: string) => void;
   onMoveIngredient: (id: string, direction: "up" | "down") => void;
   onUpdateName: (id: string, name: string) => void;
   onUpdateSpecies: (id: string, species: SpeciesKey, value: boolean) => void;
@@ -45,6 +46,7 @@ export default function MatrixTab({
   classifierLabels,
   onAddIngredient,
   onDeleteIngredient,
+  onDuplicateIngredient,
   onMoveIngredient,
   onUpdateName,
   onUpdateSpecies,
@@ -147,6 +149,15 @@ export default function MatrixTab({
                       onUpdateName(ingredient.id, event.target.value)
                     }
                   />
+                  <button
+                    type="button"
+                    className="tab-button"
+                    style={{ marginTop: 4 }}
+                    onClick={() => onDuplicateIngredient(ingredient.id)}
+                    aria-label={`Duplicar ${ingredient.name}`}
+                  >
+                    📄 Duplicar
+                  </button>
                 </td>
 
                 {classifierKeys.map((species) => (

@@ -1197,6 +1197,29 @@ export default function HomePage() {
     setActiveTab("matrix");
   }
 
+  function duplicateIngredient(id: string) {
+    const index = ingredients.findIndex((ingredient) => ingredient.id === id);
+    if (index < 0) return;
+
+    const original = ingredients[index];
+    const baseName = original.name + " (copia)";
+    let name = baseName;
+    let suffix = 2;
+    while (ingredients.some((ingredient) => ingredient.name.trim().toLowerCase() === name.toLowerCase())) {
+      name = baseName + " " + suffix++;
+    }
+
+    const copy: EditableIngredient = {
+      ...JSON.parse(JSON.stringify(original)),
+      id: "copy-" + crypto.randomUUID(),
+      name,
+      active: false
+    };
+    const updated = [...ingredients];
+    updated.splice(index + 1, 0, copy);
+    saveAll(updated, requirementProfiles, activeRequirementIndex);
+  }
+
   function deleteIngredient(id: string) {
     const updatedIngredients = ingredients.filter(
       (ingredient) => ingredient.id !== id
@@ -1592,6 +1615,7 @@ export default function HomePage() {
             classifierLabels={classifierLabels}
             onAddIngredient={addIngredient}
             onDeleteIngredient={deleteIngredient}
+            onDuplicateIngredient={duplicateIngredient}
             onMoveIngredient={moveIngredient}
             onUpdateName={updateIngredientName}
             onUpdateSpecies={updateIngredientSpecies}
