@@ -109,7 +109,7 @@ export default function MatrixTab({
 
               <th>BE (mEq/kg)</th>
 
-              <th>Eliminar</th>
+              <th>Acciones</th>
             </tr>
           </thead>
 
@@ -149,15 +149,6 @@ export default function MatrixTab({
                       onUpdateName(ingredient.id, event.target.value)
                     }
                   />
-                  <button
-                    type="button"
-                    className="tab-button"
-                    style={{ marginTop: 4 }}
-                    onClick={() => onDuplicateIngredient(ingredient.id)}
-                    aria-label={`Duplicar ${ingredient.name}`}
-                  >
-                    📄 Duplicar
-                  </button>
                 </td>
 
                 {classifierKeys.map((species) => (
@@ -245,6 +236,15 @@ export default function MatrixTab({
                 </td>
 
                 <td>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", whiteSpace: "nowrap" }}>
+                  <button
+                    type="button"
+                    className="tab-button"
+                    onClick={() => onDuplicateIngredient(ingredient.id)}
+                    aria-label={`Duplicar ${ingredient.name}`}
+                  >
+                    📄 Duplicar
+                  </button>
                   <button
                     type="button"
                     className="tab-button"
@@ -253,6 +253,7 @@ export default function MatrixTab({
                   >
                     Borrar
                   </button>
+                  </div>
                 </td>
               </tr>
             ))}
